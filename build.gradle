@@ -26,6 +26,7 @@ sourceSets {
 def genRes = tasks.register('assembleResources', Copy) {
     into layout.buildDirectory.dir('generated-resources')
     from('fabric.mod.json') { expand 'version': project.version }
+    from('icon.png')
     from('en_us.json') { into 'assets/diamondstrength/lang' }
     from('strength_bottle.png') { into 'assets/diamondstrength/textures/item' }
     from('strength_bottle_3d.png') { into 'assets/diamondstrength/textures/item' }

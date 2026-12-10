@@ -1,6 +1,7 @@
 package dev.diamondstrength;
 
 import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.biome.v1.BiomeModifications;
 import net.fabricmc.fabric.api.biome.v1.BiomeSelectors;
@@ -18,6 +19,11 @@ import net.minecraft.component.type.LoreComponent;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.ItemEntity;
+import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.minecraft.block.Block;
+import net.minecraft.block.Blocks;
+import net.minecraft.util.math.BlockPos;
 import net.minecraft.entity.LightningEntity;
 import net.minecraft.entity.SpawnReason;
 import net.minecraft.entity.LivingEntity;
@@ -51,6 +57,7 @@ import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.gen.feature.OrePlacedFeatures;
 
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.UUID;
 import java.util.Map;
@@ -67,7 +74,7 @@ public class DiamondStrength implements ModInitializer {
     static final int UNITS_PER_KILL = (int) Math.round(STRENGTH_PER_KILL / STRENGTH_PER_DEPOSIT);
     static final int MAX_HEARTS = 5;                          // 5 kills -> 5 hearts
     static final double HP_PER_DIAMOND_HEART = 2.0;           // 1 diamond heart = 1 extra heart
-    static final int MAX_TEAM_SIZE = 4;                       // players per team
+    static final int MAX_TEAM_SIZE = 5;                       // players per team
     static final boolean TEAM_KILL_COSTS_VICTIM = false;      // teammates can still kill each other, but nothing is lost or dropped (stops farming the drops)
 
     // 0-4 are ACTIVE (press the key), 5-7 are PASSIVE. Each player is randomly given ONE.
@@ -110,10 +117,52 @@ public class DiamondStrength implements ModInitializer {
 
     private static final Map<String, Integer> cooldownUntil = new HashMap<>();
 
+    // Ore block -> the item it normally drops. Used by the Fortune / Double Diamonds events.
+    // NOTE: this does not check for Silk Touch, so a silk-touched block also gets the bonus during Fortune Rush.
+    private static final Map<Block, Item> ORE_DROPS = new IdentityHashMap<>();
+    static {
+        ORE_DROPS.put(Blocks.COAL_ORE, Items.COAL);
+        ORE_DROPS.put(Blocks.DEEPSLATE_COAL_ORE, Items.COAL);
+        ORE_DROPS.put(Blocks.DIAMOND_ORE, Items.DIAMOND);
+        ORE_DROPS.put(Blocks.DEEPSLATE_DIAMOND_ORE, Items.DIAMOND);
+        ORE_DROPS.put(Blocks.EMERALD_ORE, Items.EMERALD);
+        ORE_DROPS.put(Blocks.DEEPSLATE_EMERALD_ORE, Items.EMERALD);
+        ORE_DROPS.put(Blocks.REDSTONE_ORE, Items.REDSTONE);
+        ORE_DROPS.put(Blocks.DEEPSLATE_REDSTONE_ORE, Items.REDSTONE);
+        ORE_DROPS.put(Blocks.LAPIS_ORE, Items.LAPIS_LAZULI);
+        ORE_DROPS.put(Blocks.DEEPSLATE_LAPIS_ORE, Items.LAPIS_LAZULI);
+        ORE_DROPS.put(Blocks.NETHER_QUARTZ_ORE, Items.QUARTZ);
+        ORE_DROPS.put(Blocks.IRON_ORE, Items.RAW_IRON);
+        ORE_DROPS.put(Blocks.DEEPSLATE_IRON_ORE, Items.RAW_IRON);
+        ORE_DROPS.put(Blocks.COPPER_ORE, Items.RAW_COPPER);
+        ORE_DROPS.put(Blocks.DEEPSLATE_COPPER_ORE, Items.RAW_COPPER);
+        ORE_DROPS.put(Blocks.GOLD_ORE, Items.RAW_GOLD);
+        ORE_DROPS.put(Blocks.DEEPSLATE_GOLD_ORE, Items.RAW_GOLD);
+        ORE_DROPS.put(Blocks.NETHER_GOLD_ORE, Items.RAW_GOLD);
+    }
+
+
     @Override
     public void onInitialize() {
-        ServerLifecycleEvents.SERVER_STARTED.register(server -> SERVER = server);
-        ServerLifecycleEvents.SERVER_STOPPED.register(server -> SERVER = null);
+        ServerLifecycleEvents.SERVER_STARTED.register(server -> { SERVER = server; EventManager.onServerStarted(server); });
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> { SERVER = null; EventManager.onServerStopped(); });
+        ServerTickEvents.END_SERVER_TICK.register(EventManager::tick);
+
+        // Fortune Rush / Double Diamonds: bonus ore drops while an event is active
+        PlayerBlockBreakEvents.AFTER.register((world, player, pos, state, blockEntity) -> {
+            if (world.isClient() || !(player instanceof ServerPlayerEntity sp)) return;
+            Item dropItem = ORE_DROPS.get(state.getBlock());
+            if (dropItem == null) return;
+
+            if (EventManager.isActive(EventManager.EventType.FORTUNE)) {
+                int bonus = sp.getRandom().nextInt(4); // 0-3 extra, like Fortune II (1-4 total with the normal drop)
+                if (bonus > 0) dropItem((ServerWorld) world, pos, new ItemStack(dropItem, bonus));
+            } else if (EventManager.isActive(EventManager.EventType.DOUBLE_DIAMONDS)
+                    && (state.isOf(Blocks.DIAMOND_ORE) || state.isOf(Blocks.DEEPSLATE_DIAMOND_ORE))) {
+                dropItem((ServerWorld) world, pos, new ItemStack(Items.DIAMOND, 1));
+            }
+        });
+
         PayloadTypeRegistry.playS2C().register(SyncPayload.ID, SyncPayload.CODEC);
         PayloadTypeRegistry.playC2S().register(UseAbilityPayload.ID, UseAbilityPayload.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(UseAbilityPayload.ID,
@@ -180,7 +229,8 @@ public class DiamondStrength implements ModInitializer {
             Rules.Reward reward = Rules.killReward(false, k.deposits, MAX_DEPOSITS, k.hearts, MAX_HEARTS, k.abilityLevel, 3);
             switch (reward) {
                 case STRENGTH -> {
-                    k.deposits = Rules.strengthAfterKill(k.deposits, MAX_DEPOSITS, UNITS_PER_KILL);
+                    int units = UNITS_PER_KILL * (EventManager.isActive(EventManager.EventType.DOUBLE_STRENGTH) ? 2 : 1);
+                    k.deposits = Rules.strengthAfterKill(k.deposits, MAX_DEPOSITS, units);
                     msg(killer, "Kill! Strength is now " + (k.deposits * STRENGTH_PER_DEPOSIT) + "/" + (MAX_DEPOSITS * STRENGTH_PER_DEPOSIT), Formatting.GREEN);
                     if (k.deposits >= MAX_DEPOSITS) {
                         k.heartUnlocked = true;
@@ -188,8 +238,9 @@ public class DiamondStrength implements ModInitializer {
                     }
                 }
                 case HEART -> {
-                    k.hearts++;
-                    msg(killer, "You gained a Diamond Heart! (" + k.hearts + "/" + MAX_HEARTS + ")", Formatting.AQUA);
+                    int gain = EventManager.isActive(EventManager.EventType.DOUBLE_HEARTS) ? 2 : 1;
+                    k.hearts = Math.min(MAX_HEARTS, k.hearts + gain);
+                    msg(killer, "You gained " + gain + " Diamond Heart(s)! (" + k.hearts + "/" + MAX_HEARTS + ")", Formatting.AQUA);
                 }
                 case ABILITY -> {
                     if (k.ability < 0) return;
@@ -221,9 +272,33 @@ public class DiamondStrength implements ModInitializer {
 
         // ---- Commands ----
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
-            dispatcher.register(CommandManager.literal("deposit")
+            dispatcher.register(CommandManager.literal("deposit").requires(src -> true)
                     .executes(ctx -> deposit(ctx.getSource().getPlayerOrThrow())));
-            dispatcher.register(CommandManager.literal("team")
+            dispatcher.register(CommandManager.literal("dcevent").requires(src -> true)
+                    .then(CommandManager.literal("info").executes(ctx -> eventInfo(ctx.getSource())))
+                    .then(CommandManager.literal("stop").requires(src -> src.hasPermissionLevel(2))
+                            .executes(ctx -> { EventManager.end(SERVER, "An admin stopped the event."); return 1; }))
+                    .then(CommandManager.literal("toggle").requires(src -> src.hasPermissionLevel(2))
+                            .executes(ctx -> {
+                                boolean nowOn = !EventManager.isRandomEnabled();
+                                EventManager.setRandomEnabled(nowOn);
+                                ctx.getSource().sendFeedback(() -> Text.literal("Random events are now "
+                                        + (nowOn ? "ENABLED" : "DISABLED") + ". (/dcevent start still works either way)")
+                                        .formatted(nowOn ? Formatting.GREEN : Formatting.RED), true);
+                                return 1;
+                            }))
+                    .then(CommandManager.literal("start").requires(src -> src.hasPermissionLevel(2))
+                            .then(CommandManager.argument("name", StringArgumentType.word())
+                                    .suggests((c, b) -> {
+                                        for (EventManager.EventType t : EventManager.EventType.values()) b.suggest(t.name().toLowerCase().replace("_", ""));
+                                        return b.buildFuture();
+                                    })
+                                    .executes(ctx -> startEvent(ctx.getSource(), StringArgumentType.getString(ctx, "name"), -1))
+                                    .then(CommandManager.argument("minutes", IntegerArgumentType.integer(1, 180))
+                                            .executes(ctx -> startEvent(ctx.getSource(), StringArgumentType.getString(ctx, "name"),
+                                                    IntegerArgumentType.getInteger(ctx, "minutes")))))));
+
+            dispatcher.register(CommandManager.literal("dcteam").requires(src -> true)
                     .then(CommandManager.literal("add").then(CommandManager.argument("player", EntityArgumentType.player())
                             .executes(ctx -> invite(ctx.getSource().getPlayerOrThrow(), EntityArgumentType.getPlayer(ctx, "player")))))
                     .then(CommandManager.literal("invite").then(CommandManager.argument("player", EntityArgumentType.player())
@@ -232,7 +307,7 @@ public class DiamondStrength implements ModInitializer {
                     .then(CommandManager.literal("leave").executes(ctx -> leaveTeam(ctx.getSource().getPlayerOrThrow())))
                     .then(CommandManager.literal("list").executes(ctx -> listTeam(ctx.getSource().getPlayerOrThrow()))));
 
-            var withdraw = dispatcher.register(CommandManager.literal("withdraw")
+            var withdraw = dispatcher.register(CommandManager.literal("withdraw").requires(src -> true)
                     .then(CommandManager.literal("heart")
                             .executes(ctx -> withdrawHeart(ctx.getSource().getPlayerOrThrow(), 1))
                             .then(CommandManager.argument("amount", IntegerArgumentType.integer(1))
@@ -241,9 +316,9 @@ public class DiamondStrength implements ModInitializer {
                             .executes(ctx -> withdrawStrength(ctx.getSource().getPlayerOrThrow(), 1))
                             .then(CommandManager.argument("amount", IntegerArgumentType.integer(1))
                                     .executes(ctx -> withdrawStrength(ctx.getSource().getPlayerOrThrow(), IntegerArgumentType.getInteger(ctx, "amount"))))));
-            dispatcher.register(CommandManager.literal("withdrawal").redirect(withdraw));
+            dispatcher.register(CommandManager.literal("withdrawal").requires(src -> true).redirect(withdraw));
 
-            dispatcher.register(CommandManager.literal("ability")
+            dispatcher.register(CommandManager.literal("ability").requires(src -> true)
                     .then(CommandManager.literal("info").executes(ctx -> info(ctx.getSource().getPlayerOrThrow())))
                     .then(CommandManager.literal("use").executes(ctx -> use(ctx.getSource().getPlayerOrThrow()))));
         });
@@ -339,12 +414,47 @@ public class DiamondStrength implements ModInitializer {
         return true;
     }
 
+    /** Drops an item at a block position (used for event bonus ore drops). */
+    static void dropItem(ServerWorld w, BlockPos pos, ItemStack stack) {
+        ItemEntity e = new ItemEntity(w, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, stack);
+        e.setToDefaultPickupDelay();
+        w.spawnEntity(e);
+    }
+
     /** Drops an item at the player's position (used for what you lose when you die). */
     static void dropItem(ServerPlayerEntity p, ItemStack stack) {
         ServerWorld w = world(p);
         ItemEntity e = new ItemEntity(w, p.getX(), p.getY() + 0.5, p.getZ(), stack);
         e.setToDefaultPickupDelay();
         w.spawnEntity(e);
+    }
+
+    // ================= /dcevent =================
+    static int eventInfo(net.minecraft.server.command.ServerCommandSource src) {
+        if (EventManager.current() == null) {
+            src.sendFeedback(() -> Text.literal("No event is running right now.").formatted(Formatting.GRAY), false);
+        } else {
+            long secs = EventManager.ticksLeft(SERVER) / 20;
+            src.sendFeedback(() -> Text.literal(EventManager.current().displayName + " is active (" + secs + "s left): "
+                    + EventManager.current().description).formatted(Formatting.GOLD), false);
+        }
+        return 1;
+    }
+
+    static int startEvent(net.minecraft.server.command.ServerCommandSource src, String name, int minutes) {
+        EventManager.EventType type = null;
+        for (EventManager.EventType t : EventManager.EventType.values()) {
+            if (t.name().toLowerCase().replace("_", "").equals(name.toLowerCase().replace("_", ""))) { type = t; break; }
+        }
+        if (type == null) {
+            StringBuilder names = new StringBuilder();
+            for (EventManager.EventType t : EventManager.EventType.values()) names.append(t.name().toLowerCase().replace("_", "")).append(" ");
+            src.sendFeedback(() -> Text.literal("Unknown event. Options: " + names).formatted(Formatting.RED), false);
+            return 0;
+        }
+        int mins = minutes > 0 ? minutes : type.defaultMinutes;
+        EventManager.start(SERVER, type, mins, src.getName());
+        return 1;
     }
 
     // ================= teams =================
@@ -370,7 +480,7 @@ public class DiamondStrength implements ModInitializer {
         }
         invites.put(target.getUuid(), new Invite(p.getUuid(), SERVER.getTicks() + 20 * 60));
         msg(p, "Team invite sent to " + them.name + " (expires in 60 seconds).", Formatting.GREEN);
-        msg(target, me.name + " invited you to their team. Type /team accept (60 seconds).", Formatting.AQUA);
+        msg(target, me.name + " invited you to their team. Type /dcteam accept (60 seconds).", Formatting.AQUA);
         return 1;
     }
 
@@ -385,7 +495,7 @@ public class DiamondStrength implements ModInitializer {
         StrengthState.Data me = state.of(p.getUuid());
         StrengthState.Data from = state.of(inv.from());
         me.name = p.getName().getString();
-        if (!me.teamId.isEmpty()) { msg(p, "Leave your current team first (/team leave).", Formatting.RED); return 0; }
+        if (!me.teamId.isEmpty()) { msg(p, "Leave your current team first (/dcteam leave).", Formatting.RED); return 0; }
         if (!from.teamId.isEmpty() && state.teamMembers(from.teamId).size() >= MAX_TEAM_SIZE) {
             invites.remove(p.getUuid());
             msg(p, "That team is full.", Formatting.RED);
@@ -416,7 +526,7 @@ public class DiamondStrength implements ModInitializer {
     static int listTeam(ServerPlayerEntity p) {
         StrengthState state = StrengthState.get(SERVER);
         StrengthState.Data me = state.of(p.getUuid());
-        if (me.teamId.isEmpty()) { msg(p, "You are not in a team. Use /team add <player>.", Formatting.GRAY); return 0; }
+        if (me.teamId.isEmpty()) { msg(p, "You are not in a team. Use /dcteam add <player>.", Formatting.GRAY); return 0; }
         StringBuilder sb = new StringBuilder("Your team: ");
         for (StrengthState.Data d : state.teamMembers(me.teamId)) sb.append(d.name.isEmpty() ? "?" : d.name).append("  ");
         msg(p, sb.toString(), Formatting.AQUA);
