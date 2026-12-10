@@ -285,9 +285,9 @@ public class DiamondStrength implements ModInitializer {
                     .executes(ctx -> deposit(ctx.getSource().getPlayerOrThrow())));
             dispatcher.register(CommandManager.literal("dcevent").requires(src -> true)
                     .then(CommandManager.literal("info").executes(ctx -> eventInfo(ctx.getSource())))
-                    .then(CommandManager.literal("stop").requires(src -> src.hasPermissionLevel(2))
+                    .then(CommandManager.literal("stop").requires(CommandManager.requirePermissionLevel(CommandManager.GAMEMASTERS_CHECK))
                             .executes(ctx -> { EventManager.end(SERVER, "An admin stopped the event."); return 1; }))
-                    .then(CommandManager.literal("toggle").requires(src -> src.hasPermissionLevel(2))
+                    .then(CommandManager.literal("toggle").requires(CommandManager.requirePermissionLevel(CommandManager.GAMEMASTERS_CHECK))
                             .executes(ctx -> {
                                 boolean nowOn = !EventManager.isRandomEnabled();
                                 EventManager.setRandomEnabled(nowOn);
@@ -296,7 +296,7 @@ public class DiamondStrength implements ModInitializer {
                                         .formatted(nowOn ? Formatting.GREEN : Formatting.RED), true);
                                 return 1;
                             }))
-                    .then(CommandManager.literal("start").requires(src -> src.hasPermissionLevel(2))
+                    .then(CommandManager.literal("start").requires(CommandManager.requirePermissionLevel(CommandManager.GAMEMASTERS_CHECK))
                             .then(CommandManager.argument("name", StringArgumentType.word())
                                     .suggests((c, b) -> {
                                         for (EventManager.EventType t : EventManager.EventType.values()) b.suggest(t.name().toLowerCase().replace("_", ""));
