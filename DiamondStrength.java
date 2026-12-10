@@ -16,6 +16,7 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.command.argument.EntityArgumentType;
 import net.minecraft.component.DataComponentTypes;
 import net.minecraft.component.type.LoreComponent;
+import net.minecraft.component.type.PotionContentsComponent;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.ItemEntity;
@@ -75,6 +76,8 @@ public class DiamondStrength implements ModInitializer {
     static final int MAX_HEARTS = 5;                          // 5 kills -> 5 hearts
     static final double HP_PER_DIAMOND_HEART = 2.0;           // 1 diamond heart = 1 extra heart
     static final int MAX_TEAM_SIZE = 5;                       // players per team
+    static final boolean BLOCK_VANILLA_STRENGTH = true;       // vanilla Strength potions (drink/splash/lingering/arrows) vanish from inventories
+    static final boolean REMOVE_STRENGTH_EFFECT = true;       // also strips the vanilla Strength effect (beacons, commands, mobs...)
     static final boolean TEAM_KILL_COSTS_VICTIM = false;      // teammates can still kill each other, but nothing is lost or dropped (stops farming the drops)
 
     // 0-4 are ACTIVE (press the key), 5-7 are PASSIVE. Each player is randomly given ONE.
@@ -161,6 +164,12 @@ public class DiamondStrength implements ModInitializer {
                     && (state.isOf(Blocks.DIAMOND_ORE) || state.isOf(Blocks.DEEPSLATE_DIAMOND_ORE))) {
                 dropItem((ServerWorld) world, pos, new ItemStack(Items.DIAMOND, 1));
             }
+        });
+
+        // No vanilla Strength: potions disappear as soon as a player holds one (checked twice a second)
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            if (!BLOCK_VANILLA_STRENGTH || server.getTicks() % 10 != 0) return;
+            for (ServerPlayerEntity p : server.getPlayerManager().getPlayerList()) purgeVanillaStrength(p);
         });
 
         PayloadTypeRegistry.playS2C().register(SyncPayload.ID, SyncPayload.CODEC);
@@ -276,9 +285,9 @@ public class DiamondStrength implements ModInitializer {
                     .executes(ctx -> deposit(ctx.getSource().getPlayerOrThrow())));
             dispatcher.register(CommandManager.literal("dcevent").requires(src -> true)
                     .then(CommandManager.literal("info").executes(ctx -> eventInfo(ctx.getSource())))
-                    .then(CommandManager.literal("stop").requires(src -> src.hasPermissionLevel(2))
+                    .then(CommandManager.literal("stop").requires(CommandManager.requirePermissionLevel(CommandManager.GAMEMASTERS_CHECK))
                             .executes(ctx -> { EventManager.end(SERVER, "An admin stopped the event."); return 1; }))
-                    .then(CommandManager.literal("toggle").requires(src -> src.hasPermissionLevel(2))
+                    .then(CommandManager.literal("toggle").requires(CommandManager.requirePermissionLevel(CommandManager.GAMEMASTERS_CHECK))
                             .executes(ctx -> {
                                 boolean nowOn = !EventManager.isRandomEnabled();
                                 EventManager.setRandomEnabled(nowOn);
@@ -287,7 +296,7 @@ public class DiamondStrength implements ModInitializer {
                                         .formatted(nowOn ? Formatting.GREEN : Formatting.RED), true);
                                 return 1;
                             }))
-                    .then(CommandManager.literal("start").requires(src -> src.hasPermissionLevel(2))
+                    .then(CommandManager.literal("start").requires(CommandManager.requirePermissionLevel(CommandManager.GAMEMASTERS_CHECK))
                             .then(CommandManager.argument("name", StringArgumentType.word())
                                     .suggests((c, b) -> {
                                         for (EventManager.EventType t : EventManager.EventType.values()) b.suggest(t.name().toLowerCase().replace("_", ""));
@@ -322,6 +331,36 @@ public class DiamondStrength implements ModInitializer {
                     .then(CommandManager.literal("info").executes(ctx -> info(ctx.getSource().getPlayerOrThrow())))
                     .then(CommandManager.literal("use").executes(ctx -> use(ctx.getSource().getPlayerOrThrow()))));
         });
+    }
+
+    // ================= no vanilla Strength =================
+    static boolean isVanillaStrengthItem(ItemStack s) {
+        if (s.isEmpty()) return false;
+        if (!(s.isOf(Items.POTION) || s.isOf(Items.SPLASH_POTION) || s.isOf(Items.LINGERING_POTION) || s.isOf(Items.TIPPED_ARROW))) return false;
+        PotionContentsComponent c = s.get(DataComponentTypes.POTION_CONTENTS);
+        if (c == null) return false;
+        for (StatusEffectInstance e : c.getEffects()) {
+            if (e.getEffectType().equals(StatusEffects.STRENGTH)) return true;
+        }
+        return false;
+    }
+
+    static void purgeVanillaStrength(ServerPlayerEntity p) {
+        boolean removed = false;
+        for (int i = 0; i < p.getInventory().size(); i++) {
+            if (isVanillaStrengthItem(p.getInventory().getStack(i))) {
+                p.getInventory().setStack(i, ItemStack.EMPTY);
+                removed = true;
+            }
+        }
+        if (isVanillaStrengthItem(p.currentScreenHandler.getCursorStack())) {
+            p.currentScreenHandler.setCursorStack(ItemStack.EMPTY);
+            removed = true;
+        }
+        if (REMOVE_STRENGTH_EFFECT && p.hasStatusEffect(StatusEffects.STRENGTH)) {
+            p.removeStatusEffect(StatusEffects.STRENGTH);
+        }
+        if (removed) msg(p, "Strength potions are disabled on this server - use Diamond Strength instead.", Formatting.RED);
     }
 
     // ================= state -> player =================
