@@ -2,46 +2,45 @@ package dev.diamondstrength;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import net.fabricmc.fabric.api.biome.v1.BiomeModifications;
-import net.fabricmc.fabric.api.biome.v1.BiomeSelectors;
-import net.fabricmc.fabric.api.biome.v1.ModificationPhase;
+
+
+
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.block.BlockState;
+
 import net.minecraft.block.Blocks;
 import net.minecraft.component.DataComponentTypes;
 import net.minecraft.component.type.LoreComponent;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.entity.player.PlayerInventory;
 import net.minecraft.inventory.SimpleInventory;
-import net.minecraft.fluid.Fluids;
+
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
-import net.minecraft.particle.ParticleTypes;
+
 import net.minecraft.screen.GenericContainerScreenHandler;
 import net.minecraft.screen.ScreenHandlerType;
 import net.minecraft.screen.SimpleNamedScreenHandlerFactory;
 import net.minecraft.screen.slot.SlotActionType;
-import net.minecraft.registry.RegistryKey;
-import net.minecraft.registry.entry.RegistryEntry;
-import net.minecraft.server.MinecraftServer;
+
+
+
 import net.minecraft.server.command.CommandManager;
 import net.minecraft.server.network.ServerPlayerEntity;
-import net.minecraft.server.world.ServerWorld;
+
 import net.minecraft.text.MutableText;
 import net.minecraft.text.Style;
 import net.minecraft.text.Text;
 import net.minecraft.util.Formatting;
 import net.minecraft.util.Identifier;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.world.Heightmap;
-import net.minecraft.world.World;
-import net.minecraft.world.biome.Biome;
-import net.minecraft.world.biome.BiomeKeys;
+
+
+
+
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -58,12 +57,6 @@ import java.util.Map;
  * (Or just set ENABLED = false below.)
  *
  * What it does:
- *  - REAL snow everywhere in the overworld: every biome (deserts, jungles, oceans...) turns cold, it keeps snowing
- *    (snow piles up, water freezes). Applied when the server starts, only while the event is active.
- *    With SNOW_ONLY_AT_NIGHT it snows at night only; in the morning a few snowflake particles still fall, but the
- *    snow on the ground stays. On MELT_FROM (Dec 31) it stops snowing and everything melts around players.
- *  - Melting runs from MELT_FROM for MELT_DAYS days: snow layers and surface ice around players slowly melt away
- *    (natural snowy biomes are left alone). Restart the server once after LAST_DAY so the biomes become normal again.
  *  - /christmas (also /xmas) opens the "Daily Rewards" calendar: 7 days per page, Next / Previous page buttons,
  *    one day = one mystery gift with a RANDOM reward (every 7th day is a Grand Prize with bigger, rarer rewards)
  *  - each date's gift can only be claimed ON that date. Skip a day and it is lost forever.
@@ -75,17 +68,7 @@ final class Christmas {
 
     // ================= TWEAK THESE =================
     static final boolean ENABLED = true;                          // false = the whole update is off
-    static final boolean REAL_SNOW = true;                        // true = the whole overworld really snows (all biomes become cold + endless snowfall)
-                                                                  // false = no real snow. NOTE: snow layers / ice created by it stay in the world after the event
-    static final boolean SNOW_ONLY_AT_NIGHT = true;               // true = real snow falls only at night; false = it snows all the time
-    static final boolean MORNING_FLAKES = true;                   // true = in the morning a few snowflake particles still fall (looks like the snow is fading out) - nothing melts
-    static final long MORNING_END = 3000;                         // in-game time when the morning flakes stop (the flakes run from NIGHT_END until then)
     static final LocalDate LAST_DAY = LocalDate.of(2026, 12, 31); // last day the event works (inclusive)
-    static final LocalDate MELT_FROM = LAST_DAY;                  // the world keeps its snow until this date; from then on no new snow falls and everything melts
-    static final long NIGHT_START = 13000;                        // in-game time (0-24000): dusk, the snow starts
-    static final long NIGHT_END = 23000;                          // in-game time: dawn, the real snow stops
-    static final int MELT_DAYS = 7;                               // after the event (and a server restart) the snow/ice melts around players for this many days
-    static final boolean PARTICLE_SNOW = false;                   // true = also draw falling snowflake particles around players (normally not needed with real snow)
     static final String START_DAY = "";                           // "" = Day 1 is the first day the server runs this update. Or e.g. "2026-12-12"
 
     // Random rewards: weight = how common (higher = more common), rare = announced to the whole server.
@@ -235,7 +218,6 @@ final class Christmas {
         if (!ENABLED) return;
 
         ServerLifecycleEvents.SERVER_STARTED.register(server -> load());
-        ServerTickEvents.END_SERVER_TICK.register(Christmas::tick);
 
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
             if (!active()) return;
@@ -243,113 +225,12 @@ final class Christmas {
                     + LAST_DAY + ").").formatted(Formatting.GREEN), false);
         });
 
-        // Real snow: make every overworld biome cold and give it precipitation (applied when the server loads, only during the event)
-        if (REAL_SNOW) {
-            BiomeModifications.create(Identifier.of(DiamondStrength.MOD_ID, "christmas_snow"))
-                    .add(ModificationPhase.POST_PROCESSING, BiomeSelectors.foundInOverworld(), ctx -> {
-                        if (!active()) return;
-                        snowApplied = true;
-                        ctx.getWeather().setPrecipitation(true);
-                        ctx.getWeather().setTemperature(-0.5f);
-                    });
-        }
-
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
             dispatcher.register(CommandManager.literal("christmas").requires(src -> true)
                     .executes(ctx -> open(ctx.getSource().getPlayerOrThrow())));
             dispatcher.register(CommandManager.literal("xmas").requires(src -> true)
                     .executes(ctx -> open(ctx.getSource().getPlayerOrThrow())));
         });
-    }
-
-    // ---------------- snow ----------------
-    /** True when the cold-biome change was applied at world load (so it stays cold until the next restart). */
-    static boolean snowApplied = false;
-
-    /** Biomes that are snowy in vanilla - their snow and ice is never melted. */
-    private static final List<RegistryKey<Biome>> NATURAL_SNOW = List.of(
-            BiomeKeys.SNOWY_PLAINS, BiomeKeys.ICE_SPIKES, BiomeKeys.SNOWY_TAIGA, BiomeKeys.SNOWY_BEACH,
-            BiomeKeys.SNOWY_SLOPES, BiomeKeys.FROZEN_PEAKS, BiomeKeys.JAGGED_PEAKS, BiomeKeys.GROVE,
-            BiomeKeys.FROZEN_RIVER, BiomeKeys.FROZEN_OCEAN, BiomeKeys.DEEP_FROZEN_OCEAN);
-
-    private static void tick(MinecraftServer server) {
-        ServerWorld ow = server.getOverworld();
-        if (ow == null) return;
-        boolean melting = meltOn();
-
-        if (REAL_SNOW) {
-            // while the event runs we manage the weather; after it only if the world is still cold (no restart yet)
-            if ((active() || snowApplied) && server.getTicks() % 20 == 0) {
-                boolean wantSnow = active() && !melting && (!SNOW_ONLY_AT_NIGHT || isNight(ow));
-                if (wantSnow && !ow.isRaining()) {
-                    ow.setWeather(0, 1_000_000, true, false);
-                } else if (!wantSnow && ow.isRaining()) {
-                    ow.setWeather(1_000_000, 0, false, false);
-                }
-            }
-            if (melting) melt(server);
-        }
-
-        // flakes: always (PARTICLE_SNOW) or just in the morning while the real snow fades out
-        if (!active() || melting || server.getTicks() % 5 != 0) return;
-        if (!(PARTICLE_SNOW || (MORNING_FLAKES && isMorning(ow)))) return;
-        for (ServerPlayerEntity p : server.getPlayerManager().getPlayerList()) {
-            ServerWorld w = DiamondStrength.world(p);
-            if (w.getRegistryKey() != World.OVERWORLD) continue;
-            if (!w.isSkyVisible(p.getBlockPos())) continue;   // no snow indoors / in caves
-            w.spawnParticles(ParticleTypes.SNOWFLAKE, p.getX(), p.getY() + 6, p.getZ(), 12, 12, 4, 12, 0.01);
-        }
-    }
-
-    private static boolean isNight(ServerWorld w) {
-        long t = w.getTimeOfDay() % 24000L;
-        return t >= NIGHT_START && t < NIGHT_END;
-    }
-
-    /** Dawn until MORNING_END (time wraps around 24000). */
-    private static boolean isMorning(ServerWorld w) {
-        long t = w.getTimeOfDay() % 24000L;
-        return t >= NIGHT_END || t < MORNING_END;
-    }
-
-    /** Melting runs from MELT_FROM until MELT_DAYS days after the last day. */
-    private static boolean meltOn() {
-        LocalDate today = LocalDate.now();
-        return REAL_SNOW && ENABLED && !today.isBefore(MELT_FROM)
-                && today.isBefore(LAST_DAY.plusDays(MELT_DAYS + 1L));
-    }
-
-    /** Melts snow layers and surface ice (ice that sits on water) around every player, a little each tick. */
-    private static void melt(MinecraftServer server) {
-        if (server.getTicks() % 2 != 0) return;
-        for (ServerPlayerEntity p : server.getPlayerManager().getPlayerList()) {
-            ServerWorld w = DiamondStrength.world(p);
-            if (w.getRegistryKey() != World.OVERWORLD) continue;
-            for (int i = 0; i < 60; i++) {
-                int x = p.getBlockX() + p.getRandom().nextInt(161) - 80;
-                int z = p.getBlockZ() + p.getRandom().nextInt(161) - 80;
-                if (!w.isChunkLoaded(x >> 4, z >> 4)) continue;
-                int top = w.getTopY(Heightmap.Type.MOTION_BLOCKING, x, z);
-                for (int y = top; y >= top - 1; y--) {
-                    BlockPos pos = new BlockPos(x, y, z);
-                    BlockState st = w.getBlockState(pos);
-                    boolean snow = st.isOf(Blocks.SNOW);
-                    boolean ice = st.isOf(Blocks.ICE);
-                    if (!snow && !ice) continue;
-                    RegistryEntry<Biome> biome = w.getBiome(pos);
-                    boolean natural = false;
-                    for (RegistryKey<Biome> k : NATURAL_SNOW) {
-                        if (biome.matchesKey(k)) { natural = true; break; }
-                    }
-                    if (natural) continue;
-                    if (snow) {
-                        w.setBlockState(pos, Blocks.AIR.getDefaultState());
-                    } else if (w.getFluidState(pos.down()).isOf(Fluids.WATER)) {
-                        w.setBlockState(pos, Blocks.WATER.getDefaultState());
-                    }
-                }
-            }
-        }
     }
 
     // ---------------- text + item helpers ----------------
