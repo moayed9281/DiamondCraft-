@@ -147,6 +147,7 @@ public class DiamondStrength implements ModInitializer {
 
     @Override
     public void onInitialize() {
+        Christmas.init();   // CHRISTMAS UPDATE - to remove it: delete this line and delete Christmas.java
         ServerLifecycleEvents.SERVER_STARTED.register(server -> { SERVER = server; EventManager.onServerStarted(server); });
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> { SERVER = null; EventManager.onServerStopped(); });
         ServerTickEvents.END_SERVER_TICK.register(EventManager::tick);
