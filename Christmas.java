@@ -2,45 +2,30 @@ package dev.diamondstrength;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-
-
-
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
-
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.loader.api.FabricLoader;
-
 import net.minecraft.block.Blocks;
 import net.minecraft.component.DataComponentTypes;
 import net.minecraft.component.type.LoreComponent;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.entity.player.PlayerInventory;
 import net.minecraft.inventory.SimpleInventory;
-
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
-
 import net.minecraft.screen.GenericContainerScreenHandler;
 import net.minecraft.screen.ScreenHandlerType;
 import net.minecraft.screen.SimpleNamedScreenHandlerFactory;
 import net.minecraft.screen.slot.SlotActionType;
-
-
-
 import net.minecraft.server.command.CommandManager;
 import net.minecraft.server.network.ServerPlayerEntity;
-
 import net.minecraft.text.MutableText;
 import net.minecraft.text.Style;
 import net.minecraft.text.Text;
 import net.minecraft.util.Formatting;
 import net.minecraft.util.Identifier;
-
-
-
-
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -68,6 +53,7 @@ final class Christmas {
 
     // ================= TWEAK THESE =================
     static final boolean ENABLED = true;                          // false = the whole update is off
+    static final boolean CUSTOM_BACKGROUND = true;                // true = dark purple menu background with the "Daily Rewards" banner (needs xmas_assets.zip); false = plain chest look
     static final LocalDate LAST_DAY = LocalDate.of(2026, 12, 31); // last day the event works (inclusive)
     static final String START_DAY = "";                           // "" = Day 1 is the first day the server runs this update. Or e.g. "2026-12-12"
 
@@ -259,9 +245,6 @@ final class Christmas {
         return s;
     }
 
-    static final String[] GIFT_MODEL = {"xmas_gift_red", "xmas_gift_green", "xmas_gift_white",
-            "xmas_gift_blue", "xmas_gift_gold", "xmas_gift_purple"};
-
     static ItemStack glint(ItemStack s) {
         s.set(DataComponentTypes.ENCHANTMENT_GLINT_OVERRIDE, true);
         return s;
@@ -299,7 +282,10 @@ final class Christmas {
         int page = Math.min(idx / 7, pages() - 1);
         SimpleInventory inv = new SimpleInventory(SIZE);
         refresh(p, inv, page);
-        MutableText title = txb("Daily ", Formatting.DARK_GRAY).append(txb("Rewards", Formatting.DARK_PURPLE));
+        // The custom background is a big picture shown through the window title (font glyph U+E000, shifted left by U+F808).
+        MutableText title = CUSTOM_BACKGROUND
+                ? Text.literal("\uF808\uE000").formatted(Formatting.WHITE)
+                : txb("Daily ", Formatting.DARK_GRAY).append(txb("Rewards", Formatting.DARK_PURPLE));
         p.openHandledScreen(new SimpleNamedScreenHandlerFactory(
                 (syncId, pinv, pl) -> new Menu(syncId, pinv, inv, p, page), title));
         return 1;
@@ -313,25 +299,16 @@ final class Christmas {
         boolean grandToday = idx % 7 == 6;
         LocalDate start = startDay();
 
-        // background: dark / purple sparkle tiles
+        // clean background: purple frame around a dark panel
         for (int i = 0; i < SIZE; i++) {
-            inv.setStack(i, item(model(i % 2 == 0 ? "xmas_bg_a" : "xmas_bg_b"), Text.literal(" ")));
+            int row = i / 9, col = i % 9;
+            boolean border = row == 0 || row == ROWS - 1 || col == 0 || col == 8;
+            inv.setStack(i, item(model(border ? "xmas_frame" : "xmas_dark"), Text.literal(" ")));
         }
 
-        // decorations: tree, snowflakes, candy canes, ornaments, Santa hat
-        String[] top = {"xmas_tree", "xmas_snowflake", "xmas_candy", "xmas_ornament_red", "xmas_star",
-                "xmas_ornament_gold", "xmas_candy", "xmas_snowflake", "xmas_santa_hat"};
-        for (int i = 0; i < 9; i++) {
-            if (i == 4) continue;
-            inv.setStack(i, item(model(top[i]), txb("Merry Christmas!", Formatting.GOLD)));
-        }
-        inv.setStack(9, item(model("xmas_candy"), Text.literal(" ")));
-        inv.setStack(17, item(model("xmas_candy"), Text.literal(" ")));
-        inv.setStack(18, item(model("xmas_ornament_gold"), Text.literal(" ")));
-        inv.setStack(26, item(model("xmas_ornament_red"), Text.literal(" ")));
-        inv.setStack(27, item(model("xmas_snowflake"), Text.literal(" ")));
-        inv.setStack(34, item(model("xmas_snowflake"), Text.literal(" ")));
-
+        // title bar: Santa hat - star - gift
+        inv.setStack(0, item(model("xmas_santa_hat"), txb("Merry Christmas!", Formatting.GOLD)));
+        inv.setStack(8, item(model("xmas_gift_red"), txb("Merry Christmas!", Formatting.GOLD)));
         long daysLeft = ChronoUnit.DAYS.between(LocalDate.now(), LAST_DAY) + 1;
         inv.setStack(4, item(model("xmas_star"), txb("Daily Rewards", Formatting.LIGHT_PURPLE),
                 tx("Log in daily to claim amazing rewards!", Formatting.WHITE),
@@ -340,7 +317,7 @@ final class Christmas {
                 tx("Rewards claimed: " + c.total, Formatting.AQUA),
                 tx("Days left: " + daysLeft, Formatting.GRAY)));
 
-        // the 7 day cards of this page
+        // the 7 day cards of this page (the stack size shows the day number)
         for (int k = 0; k < 7; k++) {
             int ci = page * 7 + k;
             LocalDate date = start.plusDays(ci);
@@ -349,25 +326,26 @@ final class Christmas {
             String got = c.got.get(String.valueOf(ci));
             ItemStack s;
             if (date.isAfter(LAST_DAY)) {
-                s = item(model("xmas_bg_a"), tx(name, Formatting.DARK_GRAY),
+                s = item(model("xmas_dark"), tx(name, Formatting.DARK_GRAY),
                         tx("The event is over by then.", Formatting.GRAY));
             } else if (ci < idx || (ci == idx && claimed)) {
                 if (has(c, ci)) {
                     s = itemL(model("xmas_check"), txb(name + " - claimed", Formatting.GREEN), gotLines(got));
                 } else {
-                    s = item(model("xmas_cross"), txb(name + " - missed", Formatting.RED),
+                    s = item(model("xmas_missed"), txb(name + " - missed", Formatting.RED),
                             tx("This gift is lost forever.", Formatting.GRAY));
                 }
             } else if (ci == idx) {
-                s = item(model(big ? "xmas_crown" : "xmas_gift_today"), txb(name + " - today!", Formatting.GOLD),
+                s = item(model(big ? "xmas_card_grand_today" : "xmas_card_today"), txb(name + " - today!", Formatting.GOLD),
                         tx(big ? "Grand prize: a Diamond Heart + 2 more rewards!" : "A random gift is waiting for you!", Formatting.WHITE),
                         tx("Click Claim to open it.", Formatting.GRAY));
             } else {
-                s = item(model(big ? "xmas_crown" : GIFT_MODEL[k % GIFT_MODEL.length]),
+                s = item(model(big ? "xmas_card_grand" : "xmas_card_locked"),
                         big ? txb(name + " - grand prize", Formatting.GOLD) : tx(name, Formatting.GRAY),
                         tx(big ? "A Diamond Heart + 2 more rewards!" : "Mystery gift - random reward!", Formatting.AQUA),
                         tx("Unlocks on " + date, Formatting.GRAY));
             }
+            s.setCount(Math.min(ci + 1, 64));
             inv.setStack(DAY_SLOT0 + k, s);
         }
 
@@ -381,7 +359,7 @@ final class Christmas {
             inv.setStack(INFO_SLOT, itemL(model("xmas_star"),
                     txb("Day " + (idx + 1) + " Reward", Formatting.LIGHT_PURPLE), lines));
         } else {
-            inv.setStack(INFO_SLOT, item(model(grandToday ? "xmas_crown" : "xmas_gift_today"),
+            inv.setStack(INFO_SLOT, item(model(grandToday ? "xmas_card_grand_today" : "xmas_card_today"),
                     txb("Day " + (idx + 1) + " Reward", Formatting.LIGHT_PURPLE),
                     tx("Claim your daily reward!", Formatting.WHITE),
                     tx(grandToday ? "Grand prize day: a Diamond Heart + 2 more rewards!" : "A random gift is waiting for you!", Formatting.AQUA)));
@@ -390,7 +368,7 @@ final class Christmas {
         // claim button (3 slots wide)
         for (int s = CLAIM_FIRST; s <= CLAIM_LAST; s++) {
             if (claimed) {
-                inv.setStack(s, item(model(s == 24 ? "xmas_done" : (s == 23 ? "xmas_bg_b" : "xmas_bg_a")),
+                inv.setStack(s, item(model(s == 24 ? "xmas_done" : "xmas_dark"),
                         txb("Claimed", Formatting.DARK_GRAY), tx("Come back tomorrow!", Formatting.GRAY)));
             } else {
                 String m = s == 23 ? "xmas_claim_l" : (s == 25 ? "xmas_claim_r" : "xmas_claim");
