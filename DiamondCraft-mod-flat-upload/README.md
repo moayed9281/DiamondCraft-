@@ -40,4 +40,3 @@ To REMOVE the update: delete Christmas.java and the line 'Christmas.init();' in 
 
 MENU ART: the Christmas menu uses custom item models. Every xmas_*.png in the repo root becomes an item model automatically (build.gradle generates the model files); xmas_*.png.mcmeta makes a texture animated. They are shown by setting the item_model component in Christmas.java (model("xmas_name")).
 
-SNOW SCHEDULE (latest): real snow falls at night only; in the morning a few snowflake particles fall; the snow on the ground is NOT melted until MELT_FROM (Dec 31). From MELT_FROM no new snow falls and snow layers/surface ice melt around players for MELT_DAYS days. Restart the server once after Dec 31 so the biomes become normal.
