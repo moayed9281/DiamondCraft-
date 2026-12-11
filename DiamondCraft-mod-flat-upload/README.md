@@ -33,17 +33,11 @@ RANDOM EVENTS (one at a time): every 20-30 minutes a random event starts automat
 NO VANILLA STRENGTH: Strength potions (normal, splash, lingering, tipped arrows) are deleted from any inventory twice a second, and the Strength effect is removed.
 Switches at the top of DiamondStrength.java: BLOCK_VANILLA_STRENGTH, REMOVE_STRENGTH_EFFECT.
 
-CHRISTMAS UPDATE (until Dec 31, 2026): snow around every player in the overworld; /christmas (or /xmas) opens the Daily Rewards calendar: 7 days per page with Next/Previous page buttons.
+CHRISTMAS UPDATE (until Dec 31, 2026): /christmas (or /xmas) opens the Daily Rewards calendar: 7 days per page with Next/Previous page buttons.
 Every day is a mystery gift with a RANDOM reward from POOL (diamonds, strength bottles, hearts, food, ingots...). Every 7th day = Grand Prize: a Diamond Heart + 2 more random rewards.
 Each date can only be claimed on that date; a skipped day is lost forever. Day 1 = the day the server first runs the update (or set START_DAY in Christmas.java). Progress is saved in config/christmas_claims.json.
 To REMOVE the update: delete Christmas.java and the line 'Christmas.init();' in DiamondStrength.java (or set ENABLED = false in Christmas.java).
 
 MENU ART: the Christmas menu uses custom item models. Every xmas_*.png in the repo root becomes an item model automatically (build.gradle generates the model files); xmas_*.png.mcmeta makes a texture animated. They are shown by setting the item_model component in Christmas.java (model("xmas_name")).
-
-REAL SNOW: Christmas.java makes every overworld biome cold (Fabric biome modification, applied when the server starts and only while the event is active) and keeps the weather on 'rain' (= snow). Snow piles up and water freezes, and chunks generated during the event get snow/ice too - that stays after the event. Set REAL_SNOW = false to turn it off. Commands: /christmas and /xmas (lowercase).
-
-SNOW MELT: after LAST_DAY, restart the server once. Biomes go back to normal and for MELT_DAYS days snow layers and surface ice (ice on water) melt around players (vanilla snowy biomes are left alone). If the server is NOT restarted the weather is held clear until you restart.
-
-SNOW AT NIGHT: with SNOW_ONLY_AT_NIGHT = true (Christmas.java) it snows from NIGHT_START to NIGHT_END (in-game time) and the weather is cleared in the day; during the day snow layers and surface ice melt around players. Set it to false for snow all the time.
 
 SNOW SCHEDULE (latest): real snow falls at night only; in the morning a few snowflake particles fall; the snow on the ground is NOT melted until MELT_FROM (Dec 31). From MELT_FROM no new snow falls and snow layers/surface ice melt around players for MELT_DAYS days. Restart the server once after Dec 31 so the biomes become normal.
