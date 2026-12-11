@@ -80,12 +80,12 @@ final class Christmas {
     static final boolean SNOW_ONLY_AT_NIGHT = true;               // true = real snow falls only at night; false = it snows all the time
     static final boolean MORNING_FLAKES = true;                   // true = in the morning a few snowflake particles still fall (looks like the snow is fading out) - nothing melts
     static final long MORNING_END = 3000;                         // in-game time when the morning flakes stop (the flakes run from NIGHT_END until then)
+    static final LocalDate LAST_DAY = LocalDate.of(2026, 12, 31); // last day the event works (inclusive)
     static final LocalDate MELT_FROM = LAST_DAY;                  // the world keeps its snow until this date; from then on no new snow falls and everything melts
     static final long NIGHT_START = 13000;                        // in-game time (0-24000): dusk, the snow starts
     static final long NIGHT_END = 23000;                          // in-game time: dawn, the real snow stops
     static final int MELT_DAYS = 7;                               // after the event (and a server restart) the snow/ice melts around players for this many days
     static final boolean PARTICLE_SNOW = false;                   // true = also draw falling snowflake particles around players (normally not needed with real snow)
-    static final LocalDate LAST_DAY = LocalDate.of(2026, 12, 31); // last day the event works (inclusive)
     static final String START_DAY = "";                           // "" = Day 1 is the first day the server runs this update. Or e.g. "2026-12-12"
 
     // Random rewards: weight = how common (higher = more common), rare = announced to the whole server.
@@ -282,9 +282,9 @@ final class Christmas {
             if ((active() || snowApplied) && server.getTicks() % 20 == 0) {
                 boolean wantSnow = active() && !melting && (!SNOW_ONLY_AT_NIGHT || isNight(ow));
                 if (wantSnow && !ow.isRaining()) {
-                    server.getCommandManager().executeWithPrefix(server.getCommandSource(), "weather rain 1000000");
+                    ow.setWeather(0, 1_000_000, true, false);
                 } else if (!wantSnow && ow.isRaining()) {
-                    server.getCommandManager().executeWithPrefix(server.getCommandSource(), "weather clear 1000000");
+                    ow.setWeather(1_000_000, 0, false, false);
                 }
             }
             if (melting) melt(server);
