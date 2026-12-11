@@ -23,6 +23,10 @@ sourceSets {
 }
 
 // Builds the proper resource folders (assets/, data/, fabric.mod.json) from the flat files
+// Christmas menu art may be in the repo root or in the original flat-upload folder.
+def xmasPngs = fileTree(dir: projectDir, include: ['xmas_*.png', 'DiamondCraft-mod-flat-upload/xmas_*.png'])
+def xmasMeta = fileTree(dir: projectDir, include: ['xmas_*.png.mcmeta', 'DiamondCraft-mod-flat-upload/xmas_*.png.mcmeta'])
+
 def genRes = tasks.register('assembleResources', Copy) {
     into layout.buildDirectory.dir('generated-resources')
     from('fabric.mod.json') { expand 'version': project.version }
@@ -35,6 +39,28 @@ def genRes = tasks.register('assembleResources', Copy) {
     from('model_diamond_heart.json') { into 'assets/diamondstrength/models/item'; rename { 'diamond_heart.json' } }
     from('itemdef_strength_bottle.json') { into 'assets/diamondstrength/items'; rename { 'strength_bottle.json' } }
     from('itemdef_diamond_heart.json') { into 'assets/diamondstrength/items'; rename { 'diamond_heart.json' } }
+    from(xmasPngs) {
+        into 'assets/diamondstrength/textures/item'
+        eachFile { it.path = it.name }
+        includeEmptyDirs = false
+    }
+    from(xmasMeta) {
+        into 'assets/diamondstrength/textures/item'
+        eachFile { it.path = it.name }
+        includeEmptyDirs = false
+    }
+    doLast {
+        def outDir = layout.buildDirectory.dir('generated-resources').get().asFile
+        def modelDir = new File(outDir, 'assets/diamondstrength/models/item')
+        def itemDir = new File(outDir, 'assets/diamondstrength/items')
+        modelDir.mkdirs()
+        itemDir.mkdirs()
+        xmasPngs.each { f ->
+            def n = f.name.replace('.png', '')
+            new File(modelDir, n + '.json').text = '{"parent":"minecraft:item/generated","textures":{"layer0":"diamondstrength:item/' + n + '"}}'
+            new File(itemDir, n + '.json').text = '{"model":{"type":"minecraft:model","model":"diamondstrength:item/' + n + '"}}'
+        }
+    }
     from('loot_diamond_ore.json') { into 'data/minecraft/loot_table/blocks'; rename { 'diamond_ore.json' } }
     from('loot_deepslate_diamond_ore.json') { into 'data/minecraft/loot_table/blocks'; rename { 'deepslate_diamond_ore.json' } }
 }
