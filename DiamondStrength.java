@@ -78,6 +78,9 @@ public class DiamondStrength implements ModInitializer {
     static final int MAX_TEAM_SIZE = 5;                       // players per team
     static final boolean BLOCK_VANILLA_STRENGTH = true;       // vanilla Strength potions (drink/splash/lingering/arrows) vanish from inventories
     static final boolean REMOVE_STRENGTH_EFFECT = true;       // also strips the vanilla Strength effect (beacons, commands, mobs...)
+    static final boolean ANCIENT_DEBRIS_LIMIT = true;         // Ancient Debris vanishes when a player comes near it
+    static final int DEBRIS_AREA = 16;                        // size of the area around the player (16 = a 16 x 16 x 16 cube around you)
+    static final boolean DEBRIS_DROPS_ITEM = false;           // false = it just disappears (no item). true = it breaks like mining and drops the Ancient Debris item
     static final boolean TEAM_KILL_COSTS_VICTIM = false;      // teammates can still kill each other, but nothing is lost or dropped (stops farming the drops)
 
     // 0-4 are ACTIVE (press the key), 5-7 are PASSIVE. Each player is randomly given ONE.
@@ -152,18 +155,33 @@ public class DiamondStrength implements ModInitializer {
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> { SERVER = null; EventManager.onServerStopped(); });
         ServerTickEvents.END_SERVER_TICK.register(EventManager::tick);
 
-        // Fortune Rush / Double Diamonds: bonus ore drops while an event is active
+        // Fortune Rush / Double Diamonds event drops
         PlayerBlockBreakEvents.AFTER.register((world, player, pos, state, blockEntity) -> {
             if (world.isClient() || !(player instanceof ServerPlayerEntity sp)) return;
+
             Item dropItem = ORE_DROPS.get(state.getBlock());
             if (dropItem == null) return;
+            boolean diamondOre = state.isOf(Blocks.DIAMOND_ORE) || state.isOf(Blocks.DEEPSLATE_DIAMOND_ORE);
 
+            // The Fortune ENCHANTMENT never works on diamonds: safety net on top of the loot tables - a diamond ore
+            // always gives exactly 1 diamond, whatever the pickaxe has. (The Fortune Rush event below still gives bonus diamonds.)
+            if (diamondOre) capDiamondDrop((ServerWorld) world, pos);
+
+            // Fortune Rush event: bonus drops on ALL ores, diamonds included
             if (EventManager.isActive(EventManager.EventType.FORTUNE)) {
                 int bonus = sp.getRandom().nextInt(4); // 0-3 extra, like Fortune II (1-4 total with the normal drop)
                 if (bonus > 0) dropItem((ServerWorld) world, pos, new ItemStack(dropItem, bonus));
-            } else if (EventManager.isActive(EventManager.EventType.DOUBLE_DIAMONDS)
-                    && (state.isOf(Blocks.DIAMOND_ORE) || state.isOf(Blocks.DEEPSLATE_DIAMOND_ORE))) {
+            } else if (EventManager.isActive(EventManager.EventType.DOUBLE_DIAMONDS) && diamondOre) {
                 dropItem((ServerWorld) world, pos, new ItemStack(Items.DIAMOND, 1));
+            }
+        });
+
+        // Ancient Debris vanishes when a player walks near it (checked twice a second)
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            if (!ANCIENT_DEBRIS_LIMIT || server.getTicks() % 10 != 0) return;
+            for (ServerPlayerEntity p : server.getPlayerManager().getPlayerList()) {
+                if (p.isSpectator()) continue;
+                vanishNearbyDebris(world(p), p.getBlockPos());
             }
         });
 
@@ -334,6 +352,46 @@ public class DiamondStrength implements ModInitializer {
         });
     }
 
+    // ================= Fortune enchantment never works on diamonds =================
+    /** Keeps only 1 diamond among the item drops that were just created next to a broken diamond ore. */
+    static void capDiamondDrop(ServerWorld w, BlockPos pos) {
+        List<ItemEntity> drops = w.getEntitiesByClass(ItemEntity.class, new Box(pos).expand(1.5),
+                e -> e.getStack().isOf(Items.DIAMOND) && e.age < 5);
+        int keep = 1;
+        for (ItemEntity e : drops) {
+            int count = e.getStack().getCount();
+            if (count <= keep) {
+                keep -= count;
+            } else if (keep > 0) {
+                e.setStack(new ItemStack(Items.DIAMOND, keep));
+                keep = 0;
+            } else {
+                e.discard();
+            }
+        }
+    }
+
+    // ================= Ancient Debris vanishes near players =================
+    /** Every Ancient Debris in a DEBRIS_AREA-sized cube around pos is replaced by Netherrack. Returns how many vanished. */
+    static int vanishNearbyDebris(ServerWorld w, BlockPos center) {
+        int half = DEBRIS_AREA / 2;
+        int removed = 0;
+        for (int x = center.getX() - half; x < center.getX() + half; x++) {
+            for (int z = center.getZ() - half; z < center.getZ() + half; z++) {
+                if (!w.isChunkLoaded(x >> 4, z >> 4)) continue;
+                for (int y = center.getY() - half; y < center.getY() + half; y++) {
+                    BlockPos p = new BlockPos(x, y, z);
+                    if (w.getBlockState(p).isOf(Blocks.ANCIENT_DEBRIS)) {
+                        if (DEBRIS_DROPS_ITEM) w.breakBlock(p, true);
+                        w.setBlockState(p, Blocks.NETHERRACK.getDefaultState());
+                        removed++;
+                    }
+                }
+            }
+        }
+        return removed;
+    }
+
     // ================= no vanilla Strength =================
     static boolean isVanillaStrengthItem(ItemStack s) {
         if (s.isEmpty()) return false;
@@ -472,7 +530,8 @@ public class DiamondStrength implements ModInitializer {
     // ================= /dcevent =================
     static int eventInfo(net.minecraft.server.command.ServerCommandSource src) {
         if (EventManager.current() == null) {
-            src.sendFeedback(() -> Text.literal("No event is running right now.").formatted(Formatting.GRAY), false);
+            src.sendFeedback(() -> Text.literal("No event is running right now. Automatic events: "
+                    + (EventManager.isRandomEnabled() ? "ON" : "OFF") + ".").formatted(Formatting.GRAY), false);
         } else {
             long secs = EventManager.ticksLeft(SERVER) / 20;
             src.sendFeedback(() -> Text.literal(EventManager.current().displayName + " is active (" + secs + "s left): "

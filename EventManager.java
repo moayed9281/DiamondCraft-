@@ -1,10 +1,13 @@
 package dev.diamondstrength;
 
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.text.Text;
 import net.minecraft.util.Formatting;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Random;
 
 /**
@@ -32,12 +35,41 @@ public final class EventManager {
     private static final int MIN_GAP_MINUTES = 20;
     private static final int MAX_GAP_MINUTES = 30;
 
-    // Flip this off to stop random events from ever starting on their own.
-    // /dcevent start still works either way. /dcevent toggle flips this at runtime.
+    // Automatic (random) events on/off. /dcevent toggle flips this at runtime AND saves it in
+    // config/diamondstrength_events.txt, so it stays off after a server restart. /dcevent start still works either way.
     private static volatile boolean randomEnabled = true;
+    private static boolean currentIsAuto = false;   // was the running event started by the automatic system?
 
     public static boolean isRandomEnabled() { return randomEnabled; }
-    public static void setRandomEnabled(boolean enabled) { randomEnabled = enabled; }
+
+    public static void setRandomEnabled(boolean enabled) {
+        randomEnabled = enabled;
+        saveRandomEnabled();
+        MinecraftServer s = DiamondStrength.SERVER;
+        if (s == null) return;
+        if (enabled) {
+            nextRandomTick = s.getTicks() + randomGapTicks();   // do not fire instantly when turned back on
+        } else if (current != null && currentIsAuto) {
+            end(s, "Automatic events were turned off by an admin.");   // stop an automatic event that is running right now
+        }
+    }
+
+    private static Path settingsFile() {
+        return FabricLoader.getInstance().getConfigDir().resolve("diamondstrength_events.txt");
+    }
+
+    private static void loadRandomEnabled() {
+        try {
+            Path p = settingsFile();
+            if (Files.exists(p)) randomEnabled = !Files.readString(p).trim().equalsIgnoreCase("false");
+        } catch (Exception ignored) {}
+    }
+
+    private static void saveRandomEnabled() {
+        try {
+            Files.writeString(settingsFile(), String.valueOf(randomEnabled));
+        } catch (Exception ignored) {}
+    }
 
     private static final Random RANDOM = new Random();
     private static volatile EventType current;
@@ -50,7 +82,9 @@ public final class EventManager {
     public static long ticksLeft(MinecraftServer server) { return current == null ? 0 : Math.max(0, endTick - server.getTicks()); }
 
     public static void onServerStarted(MinecraftServer server) {
+        loadRandomEnabled();
         current = null;
+        currentIsAuto = false;
         endTick = -1;
         nextRandomTick = server.getTicks() + randomGapTicks();
     }
@@ -75,6 +109,7 @@ public final class EventManager {
         if (randomEnabled && current == null && nextRandomTick >= 0 && now >= nextRandomTick) {
             EventType type = EventType.values()[RANDOM.nextInt(EventType.values().length)];
             start(server, type, type.defaultMinutes, "A random event");
+            currentIsAuto = true;
         }
         // Speed needs re-applying periodically so it never runs out between ticks / covers players who just joined
         if (current == EventType.SPEED && now % 100 == 0) {
@@ -87,6 +122,7 @@ public final class EventManager {
 
     public static boolean start(MinecraftServer server, EventType type, int minutes, String startedByName) {
         current = type;
+        currentIsAuto = false;
         endTick = server.getTicks() + minutes * 60L * 20L;
         startedBy = startedByName;
         nextRandomTick = server.getTicks() + randomGapTicks(); // schedule the next random one from here
@@ -99,6 +135,7 @@ public final class EventManager {
         if (current == null) return;
         broadcast(server, Text.literal("[Event] " + reasonMessage).formatted(Formatting.GRAY));
         current = null;
+        currentIsAuto = false;
         endTick = -1;
     }
 
