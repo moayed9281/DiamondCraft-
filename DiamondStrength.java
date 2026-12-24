@@ -176,10 +176,11 @@ public class DiamondStrength implements ModInitializer {
             }
         });
 
-        // Ancient Debris vanishes when a player walks near it (checked twice a second)
+        // Ancient Debris vanishes near players, and Netherite + Ancient Debris vanish from inventories (checked twice a second)
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             if (!ANCIENT_DEBRIS_LIMIT || server.getTicks() % 10 != 0) return;
             for (ServerPlayerEntity p : server.getPlayerManager().getPlayerList()) {
+                purgeNetherite(p);                           // Netherite + Ancient Debris disappear out of inventories
                 if (p.isSpectator()) continue;
                 vanishNearbyDebris(world(p), p.getBlockPos());
             }
@@ -369,6 +370,29 @@ public class DiamondStrength implements ModInitializer {
                 e.discard();
             }
         }
+    }
+
+    // ================= Netherite + Ancient Debris vanish from inventories =================
+    /** Ancient Debris, Netherite Scrap/Ingot/Block, every Netherite tool + armor + the upgrade template (anything with "netherite" in its id). */
+    static boolean isNetheriteItem(ItemStack s) {
+        if (s.isEmpty()) return false;
+        String path = Registries.ITEM.getId(s.getItem()).getPath();
+        return path.equals("ancient_debris") || path.contains("netherite");
+    }
+
+    static void purgeNetherite(ServerPlayerEntity p) {
+        boolean removed = false;
+        for (int i = 0; i < p.getInventory().size(); i++) {
+            if (isNetheriteItem(p.getInventory().getStack(i))) {
+                p.getInventory().setStack(i, ItemStack.EMPTY);
+                removed = true;
+            }
+        }
+        if (isNetheriteItem(p.currentScreenHandler.getCursorStack())) {
+            p.currentScreenHandler.setCursorStack(ItemStack.EMPTY);
+            removed = true;
+        }
+        if (removed) msg(p, "Netherite and Ancient Debris are disabled on this server.", Formatting.RED);
     }
 
     // ================= Ancient Debris vanishes near players =================
