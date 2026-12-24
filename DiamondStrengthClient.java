@@ -57,6 +57,7 @@ public class DiamondStrengthClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        UpdateNotifier.init();   // NEW-UPDATE POPUP on the title screen - to remove it: delete this line and delete UpdateNotifier.java
         ClientPlayNetworking.registerGlobalReceiver(SyncPayload.ID, (payload, context) -> {
             deposits = payload.deposits();
             hearts = payload.hearts();

@@ -1,0 +1,6 @@
+1.1.0
+https://github.com/moayed9281/DiamondCraft-/releases/latest
+Christmas Daily Rewards: type /christmas
+Netherite and Ancient Debris are removed
+Strength potions are removed
+Fortune pickaxes no longer give extra diamonds
