@@ -4,6 +4,8 @@ on:
   push:
     paths:
       - '.github/workflows/test-popup.yml'
+      - 'UpdateNotifier.java'
+      - 'latest.txt'
 permissions:
   contents: read
 jobs:

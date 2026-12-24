@@ -25,7 +25,7 @@ import java.util.List;
  * If the version in it is newer than the installed mod, a popup with "Update" and "Later" buttons appears on the title screen,
  * BEFORE the player joins any server. "Update" opens the download link in the browser. Nothing is downloaded or installed by the mod itself.
  *
- * SET IT UP: replace moayed9281 below with your GitHub user name (the repo must be public).
+ * Update checks use the public DiamondCraft- repository.
  *
  * FOR EACH NEW UPDATE:
  *   1. gradle.properties: raise mod_version (for example 1.2.0)
@@ -37,7 +37,7 @@ import java.util.List;
 final class UpdateNotifier {
     private UpdateNotifier() {}
 
-    // ================= SET THESE =================
+    // ================= UPDATE SETTINGS =================
     static final boolean ENABLED = true;
     static final String CHECK_URL = "https://raw.githubusercontent.com/moayed9281/DiamondCraft-/main/latest.txt";
     static final String FALLBACK_LINK = "https://github.com/moayed9281/DiamondCraft-/releases/latest";
@@ -49,7 +49,7 @@ final class UpdateNotifier {
     private static boolean shown = false;
 
     static void init() {
-        if (!ENABLED || CHECK_URL.contains("moayed9281")) return;   // not set up yet -> do nothing
+        if (!ENABLED) return;
         Thread t = new Thread(UpdateNotifier::check, "DiamondCraft-update-check");
         t.setDaemon(true);
         t.start();
