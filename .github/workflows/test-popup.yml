@@ -1,0 +1,61 @@
+name: Test update popup in Minecraft
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/test-popup.yml'
+permissions:
+  contents: read
+jobs:
+  popup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.2.1'
+      - name: Install virtual display
+        run: sudo apt-get update && sudo apt-get install -y xvfb imagemagick libgl1-mesa-dri
+      - name: Run a test client with an older installed version
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('gradle.properties')
+          s = p.read_text()
+          p.write_text(s.replace('mod_version=1.1.0', 'mod_version=1.0.0'))
+          p = Path('UpdateNotifier.java')
+          s = p.read_text()
+          needle = 'Text.literal("Later")));'
+          assert needle in s
+          p.write_text(s.replace(needle, needle + '\n        System.out.println("DIAMONDCRAFT_POPUP_SHOWN");'))
+          PY
+          Xvfb :99 -screen 0 1280x720x24 > xvfb.log 2>&1 &
+          export DISPLAY=:99
+          export LIBGL_ALWAYS_SOFTWARE=1
+          timeout 600s gradle runClient --no-daemon --console=plain > client.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 600); do
+            if grep -q DIAMONDCRAFT_POPUP_SHOWN client.log; then
+              sleep 3
+              import -display :99 -window root popup.png
+              kill "$pid" || true
+              exit 0
+            fi
+            if ! kill -0 "$pid" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          tail -n 100 client.log
+          kill "$pid" || true
+          exit 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: minecraft-popup-test
+          path: |
+            popup.png
+            client.log
