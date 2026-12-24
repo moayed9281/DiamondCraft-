@@ -1,13 +1,10 @@
-name: Build and release
+name: Build mod
 on:
   push:
     branches: [main]
   workflow_dispatch:
 permissions:
-  contents: write
-concurrency:
-  group: diamondcraft-release
-  cancel-in-progress: false
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -21,24 +18,7 @@ jobs:
         with:
           gradle-version: '9.2.1'
       - run: gradle build --no-daemon
-      - name: Upload build
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: diamondcraft-jar
           path: build/libs/DiamondCraft-mod-*.jar
-      - name: Publish new version
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          version=$(sed -n 's/^mod_version=//p' gradle.properties | tr -d '\r')
-          latest=$(head -n 1 latest.txt | tr -d '\r')
-          test -n "$version"
-          test "$version" = "$latest"
-          jar="build/libs/DiamondCraft-mod-${version}.jar"
-          test -f "$jar"
-          if gh release view "v$version" >/dev/null 2>&1; then
-            echo "Release v$version already exists."
-            exit 0
-          fi
-          tail -n +3 latest.txt > release-notes.md
-          gh release create "v$version" "$jar" --target "$GITHUB_SHA" --title "DiamondCraft $version" --notes-file release-notes.md
