@@ -35,7 +35,7 @@ jobs:
           s = p.read_text()
           s = s.replace('Thread t = new Thread', '''String[] last = {""}; int[] frames = {0};
               ClientTickEvents.END_CLIENT_TICK.register(client -> {
-                  if (client.currentScreen == null) return;
+                  if (client.currentScreen == null || client.getOverlay() != null) return;
                   if (client.currentScreen instanceof net.minecraft.client.gui.screen.ConfirmScreen && ++frames[0] == 40) {
                       net.minecraft.client.util.ScreenshotRecorder.saveScreenshot(new java.io.File("."), "popup.png", client.getFramebuffer(), 1, msg -> System.out.println("TEST_SCREENSHOT_SAVED"));
                   }

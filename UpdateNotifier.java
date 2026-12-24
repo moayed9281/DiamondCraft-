@@ -108,7 +108,7 @@ final class UpdateNotifier {
     }
 
     private static void tick(MinecraftClient client) {
-        if (shown || latestVersion == null) return;
+        if (shown || latestVersion == null || client.getOverlay() != null) return;
         if (client.currentScreen instanceof TitleScreen title) {   // only on the title screen = before joining any server
             shown = true;
             show(client, title);
