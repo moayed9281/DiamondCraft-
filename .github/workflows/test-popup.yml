@@ -30,7 +30,7 @@ jobs:
           from pathlib import Path
           import re
           p = Path('gradle.properties')
-          p.write_text(re.sub(r'(?m)^mod_version=.*$', 'mod_version=0.0.0', p.read_text()))
+          p.write_text(re.sub(r'(?m)^mod_version=.*$', 'mod_version=1.1.3', p.read_text()))
           p = Path('UpdateNotifier.java')
           s = p.read_text()
           s = s.replace('Thread t = new Thread', '''String[] last = {""}; int[] frames = {0};
@@ -58,6 +58,7 @@ jobs:
           pid=$!
           for i in $(seq 1 240); do
             if grep -q TEST_SCREENSHOT_SAVED client.log; then
+              grep -q 'TEST_VERSIONS 1.1.3 -> 1.1.4' client.log || { tail -n 100 client.log | cut -c 1-500; exit 1; }
               cp "$(find . -path '*/screenshots/popup.png' -print -quit)" popup.png
               kill "$pid" || true
               exit 0
