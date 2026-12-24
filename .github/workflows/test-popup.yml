@@ -9,7 +9,7 @@ permissions:
 jobs:
   popup:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -19,17 +19,29 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.2.1'
+          cache-disabled: true
       - name: Install virtual display
         run: sudo apt-get update && sudo apt-get install -y xvfb imagemagick libgl1-mesa-dri
       - name: Run a test client with an older installed version
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import re
           p = Path('gradle.properties')
-          s = p.read_text()
-          p.write_text(s.replace('mod_version=1.1.0', 'mod_version=1.0.0'))
+          p.write_text(re.sub(r'(?m)^mod_version=.*$', 'mod_version=0.0.0', p.read_text()))
           p = Path('UpdateNotifier.java')
           s = p.read_text()
+          s = s.replace('Thread t = new Thread', '''String[] last = {""};
+              ClientTickEvents.END_CLIENT_TICK.register(client -> {
+                  if (client.currentScreen == null) return;
+                  String name = client.currentScreen.getClass().getSimpleName();
+                  if (!name.equals(last[0])) { System.out.println("TEST_SCREEN " + name); last[0] = name; }
+                  if (name.contains("Accessibility") || name.contains("Onboarding")) client.setScreen(new TitleScreen());
+              });
+              Thread t = new Thread''')
+          s = s.replace('if (res.statusCode() != 200)', 'System.out.println("TEST_HTTP " + res.statusCode());\n            if (res.statusCode() != 200)')
+          s = s.replace('String version = lines.get(0);', 'String version = lines.get(0); System.out.println("TEST_VERSIONS " + installedVersion() + " -> " + version);')
+          s = s.replace('// no internet / GitHub not reachable: just stay silent', 'ignored.printStackTrace();')
           needle = 'Text.literal("Later")));'
           assert needle in s
           p.write_text(s.replace(needle, needle + '\n        System.out.println("DIAMONDCRAFT_POPUP_SHOWN");'))
@@ -37,9 +49,9 @@ jobs:
           Xvfb :99 -screen 0 1280x720x24 > xvfb.log 2>&1 &
           export DISPLAY=:99
           export LIBGL_ALWAYS_SOFTWARE=1
-          timeout 600s gradle runClient --no-daemon --console=plain > client.log 2>&1 &
+          timeout 240s gradle runClient --no-daemon --console=plain > client.log 2>&1 &
           pid=$!
-          for i in $(seq 1 600); do
+          for i in $(seq 1 240); do
             if grep -q DIAMONDCRAFT_POPUP_SHOWN client.log; then
               sleep 3
               import -display :99 -window root popup.png
@@ -49,13 +61,11 @@ jobs:
             if ! kill -0 "$pid" 2>/dev/null; then break; fi
             sleep 1
           done
-          tail -n 100 client.log
+          tail -n 100 client.log | cut -c 1-500
           kill "$pid" || true
           exit 1
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: success()
         with:
           name: minecraft-popup-test
-          path: |
-            popup.png
-            client.log
+          path: popup.png
